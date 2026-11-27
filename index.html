@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<link rel="manifest" href="manifest.json">
+<script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>أبيات الشعر</title>
+<style>
+  :root {
+    --bg: #f5f3ef; --card: #ffffff; --text: #1d1d1f; --muted: #6b6b70;
+    --accent: #c9a227; --border: #e3dfd6; --danger: #c0392b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #111114; --card: #1c1c21; --text: #f2f2f4; --muted: #9a9aa3;
+      --accent: #e0b93a; --border: #2c2c33; --danger: #e5624f;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #111114; --card: #1c1c21; --text: #f2f2f4; --muted: #9a9aa3;
+    --accent: #e0b93a; --border: #2c2c33; --danger: #e5624f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: Tahoma, Arial, sans-serif; background: var(--bg);
+    color: var(--text); padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+  }
+  header { padding: 16px; position: sticky; top: 0; background: var(--bg); z-index: 5; }
+  h1 { margin: 0 0 12px; font-size: 22px; color: var(--accent); }
+  input, textarea, select {
+    width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--card); color: var(--text); font: inherit; font-size: 16px; margin-bottom: 8px;
+  }
+  textarea { min-height: 80px; resize: vertical; }
+  button {
+    font: inherit; border: none; border-radius: 10px; padding: 10px 14px; cursor: pointer;
+    background: var(--accent); color: #111; font-weight: bold;
+  }
+  .form { background: var(--card); border-radius: 14px; padding: 12px; border: 1px solid var(--border); }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  .filters { display: flex; gap: 6px; overflow-x: auto; padding: 10px 0 0; }
+  .chip {
+    background: var(--card); color: var(--muted); border: 1px solid var(--border);
+    padding: 6px 12px; border-radius: 20px; white-space: nowrap; font-weight: normal;
+  }
+  .chip.active { background: var(--accent); color: #111; border-color: var(--accent); }
+  main { padding: 0 16px 40px; }
+  .poem {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 16px; margin-bottom: 12px;
+  }
+  .verse { font-size: 20px; line-height: 1.9; white-space: pre-line; margin: 0 0 10px; }
+  .meta { color: var(--muted); font-size: 14px; margin-bottom: 10px; }
+  .tag {
+    display: inline-block; background: var(--border); color: var(--text);
+    padding: 2px 10px; border-radius: 10px; font-size: 13px; margin-left: 6px;
+  }
+  .actions { display: flex; gap: 8px; }
+  .actions button { flex: 1; padding: 8px; font-size: 14px; }
+  .actions .del { background: transparent; color: var(--danger); border: 1px solid var(--danger); }
+  .empty { text-align: center; color: var(--muted); padding: 40px 0; }
+  .toast {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: #222; color: #fff; padding: 10px 16px; border-radius: 10px; display: none;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>📜 أبيات الشعر</h1>
+  <div class="form">
+    <textarea id="verse" placeholder="اكتب أو الصق البيت هنا"></textarea>
+    <div class="row">
+      <input id="poet" placeholder="الشاعر">
+      <input id="source" placeholder="المصدر (اختياري)">
+    </div>
+    <div class="row">
+      <select id="category">
+        <option>غزل</option><option>حكمة</option><option>وجع</option><option>عتاب</option><option>فخر</option><option>أخرى</option>
+      </select>
+      <button id="addBtn">+ إضافة</button>
+    </div>
+  </div>
+  <input id="search" placeholder="🔍 ابحث في الأبيات أو الشاعر" style="margin-top:10px">
+  <div class="filters" id="filters"></div>
+</header>
+<main id="list"></main>
+<div class="toast" id="toast"></div>
+
+<script>
+  const CATEGORIES = ["الكل", "غزل", "حكمة", "وجع", "عتاب", "فخر", "أخرى"];
+  let poems = [];
+  let currentFilter = "الكل";
+
+  function load() {
+    try { poems = JSON.parse(localStorage.getItem("poems") || "[]"); }
+    catch (e) { poems = []; }
+  }
+  function save() {
+    try { localStorage.setItem("poems", JSON.stringify(poems)); }
+    catch (e) { toast("تعذر الحفظ في هذا المتصفح"); }
+  }
+  function toast(msg) {
+    const t = document.getElementById("toast");
+    t.textContent = msg; t.style.display = "block";
+    clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 1500);
+  }
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  }
+
+  function renderFilters() {
+    document.getElementById("filters").innerHTML = CATEGORIES.map(c =>
+      `<button class="chip ${c === currentFilter ? "active" : ""}" data-c="${c}">${c}</button>`).join("");
+  }
+
+  function render() {
+    const q = document.getElementById("search").value.trim();
+    const items = poems.filter(p =>
+      (currentFilter === "الكل" || p.category === currentFilter) &&
+      (!q || p.verse.includes(q) || (p.poet || "").includes(q))
+    );
+    const list = document.getElementById("list");
+    if (!items.length) { list.innerHTML = `<div class="empty">مفيش أبيات هنا لسه</div>`; return; }
+    list.innerHTML = items.map(p => `
+      <div class="poem">
+        <p class="verse">${esc(p.verse)}</p>
+        <div class="meta">
+          ${p.poet ? esc(p.poet) : ""}${p.source ? " — " + esc(p.source) : ""}
+          <span class="tag">${esc(p.category)}</span>
+        </div>
+        <div class="actions">
+          <button data-copy="${p.id}">نسخ</button>
+          <button class="del" data-del="${p.id}">حذف</button>
+        </div>
+      </div>`).join("");
+  }
+
+  document.getElementById("addBtn").onclick = () => {
+    const verse = document.getElementById("verse").value.trim();
+    if (!verse) { toast("اكتب البيت الأول"); return; }
+    poems.unshift({
+      id: Date.now().toString(),
+      verse,
+      poet: document.getElementById("poet").value.trim(),
+      source: document.getElementById("source").value.trim(),
+      category: document.getElementById("category").value,
+      date: new Date().toISOString().slice(0, 10)
+    });
+    save();
+    ["verse", "poet", "source"].forEach(id => document.getElementById(id).value = "");
+    render(); toast("اتضاف ✔");
+  };
+
+  document.getElementById("list").onclick = e => {
+    const copyId = e.target.dataset.copy, delId = e.target.dataset.del;
+    if (copyId) {
+      const p = poems.find(x => x.id === copyId);
+      const text = p.verse + (p.poet ? "\n— " + p.poet : "");
+      (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
+        .then(() => toast("اتنسخ ✔"))
+        .catch(() => toast("انسخه يدوي"));
+    }
+    if (delId && confirm("تمسح البيت ده؟")) {
+      poems = poems.filter(x => x.id !== delId); save(); render();
+    }
+  };
+
+  document.getElementById("filters").onclick = e => {
+    if (e.target.dataset.c) { currentFilter = e.target.dataset.c; renderFilters(); render(); }
+  };
+  document.getElementById("search").oninput = render;
+
+  load(); renderFilters(); render();
+</script>
+</body>
+</html>
